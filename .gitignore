@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Environment and secrets
+.env
+.env.*
+
+# IDE folders
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Overleaf thesis (separate Git repo synced with Overleaf)
+thesis/
+
+# Generated data (downloaded caches and outputs)
+data/

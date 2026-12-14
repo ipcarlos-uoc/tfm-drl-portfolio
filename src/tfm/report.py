@@ -23,8 +23,10 @@ import pandas as pd
 from tfm import config, metrics
 
 VARIANT_LABELS = {True: "pm", False: "px"}
-BASELINE_NAMES = ("buy_and_hold", "equal_weight", "min_variance", "random")
 REFERENCE_BASELINES = ("equal_weight", "min_variance")
+# Reference baselines under the agents' partial-adjustment rule (present when it is below 1).
+SLOW_BASELINES = ("equal_weight_slow", "min_variance_slow")
+BASELINE_NAMES = ("buy_and_hold", *REFERENCE_BASELINES, "random", *SLOW_BASELINES)
 RANDOM_PATTERN = re.compile(r"random_s(\d+)$")
 METRIC_COLUMNS = (
     "cum_return",
@@ -288,7 +290,7 @@ def _wilcoxon_row(algo: str, reward: str, differences: pd.Series) -> dict:
 
 
 def baseline_tests(results: Results) -> pd.DataFrame:
-    """Compares every agent ensemble with the reference baselines.
+    """Compares every agent ensemble with the reference baselines and their slow versions.
 
     Args:
         results: Loaded results.
@@ -301,7 +303,7 @@ def baseline_tests(results: Results) -> pd.DataFrame:
     agents = [name for name in ensemble.columns if name not in BASELINE_NAMES]
     rows = []
     for agent in agents:
-        for baseline in REFERENCE_BASELINES:
+        for baseline in [b for b in REFERENCE_BASELINES + SLOW_BASELINES if b in ensemble]:
             test = metrics.sharpe_difference_test(
                 ensemble[agent].to_numpy(), ensemble[baseline].to_numpy(), seed=BOOTSTRAP_SEED
             )

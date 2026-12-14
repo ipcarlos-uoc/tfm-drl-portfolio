@@ -239,6 +239,42 @@ def test_baseline_simulator_matches_environment(market: tuple[np.ndarray, np.nda
     np.testing.assert_allclose(simulated["net_returns"], env_returns)
 
 
+def test_slow_baseline_matches_partial_adjustment_env(
+    market: tuple[np.ndarray, np.ndarray],
+) -> None:
+    """A constant rule under partial adjustment matches the environment at the same rate."""
+    observations, returns = market
+    indices = np.arange(10, 30)
+    rate = 0.1
+    equal = np.full(N_RISKY + 1, 1 / (N_RISKY + 1))
+    simulated = baselines.simulate(
+        lambda _d: equal, returns, indices, 5, cost_rate=COST, trade_rate=rate
+    )
+    env = PortfolioEnv(
+        observations, returns, indices, "log", random_start=False, cost_rate=COST, trade_rate=rate
+    )
+    env.reset(seed=0)
+    env_returns = [
+        env.step(np.zeros(N_RISKY + 1, dtype=np.float32))[4]["net_return"] for _ in indices
+    ]
+    np.testing.assert_allclose(simulated["net_returns"], env_returns)
+    assert simulated["weights"][0, -1] == pytest.approx(1 - rate * (1 - equal[-1]))
+
+
+def test_run_baselines_adds_slow_variants_only_below_full_rate() -> None:
+    """Slow baselines appear only when the partial-adjustment rate is below 1."""
+    window = baselines.COVARIANCE_WINDOW_D
+    returns = np.random.default_rng(3).normal(0.0, 0.01, size=(window + 30, N_RISKY))
+    indices = np.arange(window, window + 20)
+    full = baselines.run_baselines(returns, indices, (0,))
+    slow = baselines.run_baselines(returns, indices, (0,), trade_rate=0.1)
+    assert "equal_weight_slow" not in full
+    assert {"equal_weight_slow", "min_variance_slow"} <= set(slow)
+    np.testing.assert_allclose(
+        full["equal_weight"]["net_returns"], slow["equal_weight"]["net_returns"]
+    )
+
+
 def test_min_variance_weights_are_valid(market: tuple[np.ndarray, np.ndarray]) -> None:
     """Minimum-variance weights are long-only, fully invested and hold no cash."""
     _, returns = market

@@ -29,8 +29,14 @@ def simulate(
     indices: np.ndarray,
     rebalance_every: int | None,
     cost_rate: float = config.COMMISSION_RATE + config.SLIPPAGE_RATE,
+    trade_rate: float = 1.0,
 ) -> dict[str, np.ndarray]:
     """Simulates a rule-based strategy over consecutive decision days.
+
+    With ``trade_rate`` equal to 1 the portfolio jumps to the rule's weights on rebalancing
+    days and drifts in between. With a smaller rate it follows the agents' partial-adjustment
+    rule instead: the rule's weights become the desired portfolio on rebalancing days, and
+    every day the portfolio moves that fraction of the way towards it.
 
     Args:
         rule: Returns the target weights (risky assets then cash) for a decision row.
@@ -38,6 +44,7 @@ def simulate(
         indices: Decision rows in increasing order.
         rebalance_every: Rebalancing period in decision days, or ``None`` to trade only once.
         cost_rate: Proportional cost per unit of traded value.
+        trade_rate: Fraction of the gap to the desired weights closed each day.
 
     Returns:
         ``net_returns``, ``turnover`` and ``weights`` (executed weights per decision day).
@@ -48,7 +55,12 @@ def simulate(
     net_returns, turnovers, executed = [], [], []
     for step, day in enumerate(indices):
         trade = step == 0 or (rebalance_every is not None and step % rebalance_every == 0)
-        target = rule(day) if trade else weights
+        if trade:
+            desired = rule(day)
+        if trade_rate < 1.0:
+            target = weights + trade_rate * (desired - weights)
+        else:
+            target = desired if trade else weights
         turnover = float(np.abs(target[:-1] - weights[:-1]).sum())
         asset_returns = np.append(returns[day + 1], 0.0)
         gross = float(target @ asset_returns)
@@ -103,7 +115,10 @@ def min_variance_weights(history: np.ndarray) -> np.ndarray:
 
 
 def run_baselines(
-    returns: np.ndarray, indices: np.ndarray, random_seeds: tuple[int, ...]
+    returns: np.ndarray,
+    indices: np.ndarray,
+    random_seeds: tuple[int, ...],
+    trade_rate: float = 1.0,
 ) -> dict[str, dict[str, np.ndarray]]:
     """Runs every reference strategy over the same decision days.
 
@@ -111,22 +126,31 @@ def run_baselines(
         returns: Simple risky-asset returns aligned with the decision rows.
         indices: Decision rows of the evaluation period.
         random_seeds: Seeds of the random-allocation control, one run per seed.
+        trade_rate: The agents' partial-adjustment rate. If below 1, equal weight and
+            minimum variance are also simulated under the same rule, named
+            ``<strategy>_slow``.
 
     Returns:
         Simulation outputs keyed by strategy name (``random_s<seed>`` for each random run).
     """
     n_risky = returns.shape[1]
     equal = equal_risky_weights(n_risky)
+
+    def min_variance_rule(day: int) -> np.ndarray:
+        return min_variance_weights(returns[day - COVARIANCE_WINDOW_D + 1 : day + 1])
+
     results = {
         "buy_and_hold": simulate(lambda _day: equal, returns, indices, rebalance_every=None),
         "equal_weight": simulate(lambda _day: equal, returns, indices, REBALANCE_EVERY_D),
-        "min_variance": simulate(
-            lambda day: min_variance_weights(returns[day - COVARIANCE_WINDOW_D + 1 : day + 1]),
-            returns,
-            indices,
-            REBALANCE_EVERY_D,
-        ),
+        "min_variance": simulate(min_variance_rule, returns, indices, REBALANCE_EVERY_D),
     }
+    if trade_rate < 1.0:
+        results["equal_weight_slow"] = simulate(
+            lambda _day: equal, returns, indices, REBALANCE_EVERY_D, trade_rate=trade_rate
+        )
+        results["min_variance_slow"] = simulate(
+            min_variance_rule, returns, indices, REBALANCE_EVERY_D, trade_rate=trade_rate
+        )
     for seed in random_seeds:
         rng = np.random.default_rng(seed)
         results[f"random_s{seed}"] = simulate(

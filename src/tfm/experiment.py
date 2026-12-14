@@ -246,8 +246,10 @@ def run_fold_baselines(data: Dataset, cfg: dict, out_dir: Path) -> None:
     base_dir = out_dir / "baselines"
     base_dir.mkdir(parents=True, exist_ok=True)
     seeds = tuple(cfg["grid"]["seeds"])
+    trade_rate = cfg["env"].get("trade_rate", 1.0)
     for fold in build_folds(data, cfg):
-        for name, outcome in baselines.run_baselines(returns, fold.test, seeds).items():
+        outcomes = baselines.run_baselines(returns, fold.test, seeds, trade_rate)
+        for name, outcome in outcomes.items():
             frame = daily_frame(data.dates, fold, outcome)
             frame.to_csv(base_dir / f"{fold.name}_{name}.csv", index=False)
 

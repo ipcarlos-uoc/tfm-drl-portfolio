@@ -2,8 +2,11 @@
 
 Usage:
     .venv/bin/python scripts/build_report.py main bear2022
+    .venv/bin/python scripts/build_report.py main bear2022 --lang en es
 
 Outputs go to ``data/results/<name>/report/`` (``tables/*.csv`` and ``figures/*.pdf|png``).
+English figures keep the plain names (``equity.pdf``); other languages add a suffix
+(``equity_es.pdf``).
 """
 
 from __future__ import annotations
@@ -24,11 +27,25 @@ LEARNING_CURVE_POINTS = 50
 WEIGHTS_REWARD = "dsr"
 
 
-def build(name: str) -> None:
+def figure_name(stem: str, lang: str) -> str:
+    """Returns the file name of a figure in a language.
+
+    Args:
+        stem: Figure name, e.g. ``equity``.
+        lang: Language code.
+
+    Returns:
+        ``stem`` for the default language, ``stem_<lang>`` otherwise.
+    """
+    return stem if lang == figures.DEFAULT_LANGUAGE else f"{stem}_{lang}"
+
+
+def build(name: str, langs: tuple[str, ...] = (figures.DEFAULT_LANGUAGE,)) -> None:
     """Builds every table and figure of one experiment.
 
     Args:
         name: Experiment name (folder under ``data/results``).
+        langs: Languages in which the figures are drawn.
     """
     result_dir = config.RESULTS_DIR / name
     tables_dir = result_dir / "report" / "tables"
@@ -73,37 +90,54 @@ def build(name: str) -> None:
     rewards = list(dict.fromkeys(results.runs["reward"]))
     variants = [v for v in ("pm", "px") if v in set(results.returns.columns.get_level_values(2))]
     ensemble = report.ensemble_returns(results)
-    figures.save(
-        figures.equity_grid(
-            ensemble,
-            results.folds,
-            algos,
-            rewards,
-            variants,
-            ("buy_and_hold", "equal_weight", "min_variance"),
-        ),
-        figures_dir,
-        "equity",
-    )
     agents = [s for s in fold_sharpe.index if s not in report.BASELINE_NAMES]
     groups = {v: [s for s in agents if s.endswith(f"-{v}")] for v in variants}
     groups |= {b: [b] for b in report.REFERENCE_BASELINES}
-    figures.save(figures.fold_sharpe(fold_sharpe, groups), figures_dir, "fold_sharpe")
     weights_reward = WEIGHTS_REWARD if WEIGHTS_REWARD in rewards else rewards[0]
-    panels = {
-        f"{algo.upper()}, reward {weights_reward}, {figures.SERIES_LABELS[variant]}": (
-            report.mean_weights(result_dir, algo, weights_reward, variant)
-        )
+    weights = {
+        (algo, variant): report.mean_weights(result_dir, algo, weights_reward, variant)
         for algo in algos
         for variant in variants
     }
-    figures.save(figures.weights_area(panels, results.folds), figures_dir, "weights")
     curves = report.learning_curves(results, LEARNING_CURVE_POINTS)
     curves.to_csv(tables_dir / "learning_curves.csv", index=False)
     if curves.empty:
         LOGGER.info("No run has %d episodes; learning figure skipped", LEARNING_CURVE_POINTS)
-    else:
-        figures.save(figures.learning_grid(curves, algos, rewards), figures_dir, "learning")
+    for lang in langs:
+        figures.save(
+            figures.equity_grid(
+                ensemble,
+                results.folds,
+                algos,
+                rewards,
+                variants,
+                ("buy_and_hold", "equal_weight", "min_variance"),
+                lang,
+            ),
+            figures_dir,
+            figure_name("equity", lang),
+        )
+        figures.save(
+            figures.fold_sharpe(fold_sharpe, groups, lang),
+            figures_dir,
+            figure_name("fold_sharpe", lang),
+        )
+        panels = {
+            figures.text("panel", lang, algo=algo.upper(), reward=weights_reward)
+            + f", {figures.text(variant, lang)}": frame
+            for (algo, variant), frame in weights.items()
+        }
+        figures.save(
+            figures.weights_area(panels, results.folds, lang),
+            figures_dir,
+            figure_name("weights", lang),
+        )
+        if not curves.empty:
+            figures.save(
+                figures.learning_grid(curves, algos, rewards, lang),
+                figures_dir,
+                figure_name("learning", lang),
+            )
     LOGGER.info("Wrote %s and %s", tables_dir, figures_dir)
 
 
@@ -112,8 +146,16 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("names", nargs="+", help="Experiment names, e.g. main bear2022.")
-    for name in parser.parse_args().names:
-        build(name)
+    parser.add_argument(
+        "--lang",
+        nargs="+",
+        choices=figures.LANGUAGES,
+        default=[figures.DEFAULT_LANGUAGE],
+        help="Languages of the figures (default: en).",
+    )
+    args = parser.parse_args()
+    for name in args.names:
+        build(name, tuple(args.lang))
 
 
 if __name__ == "__main__":

@@ -179,3 +179,35 @@ def test_figures_render_and_save(result_dir: Path, tmp_path: Path) -> None:
     figures.save(figure, out_dir, "equity")
     assert (out_dir / "equity.pdf").exists()
     assert (out_dir / "equity.png").exists()
+
+
+def test_figure_texts_cover_every_language() -> None:
+    assert set(figures.TEXTS) == set(figures.LANGUAGES)
+    for lang in figures.LANGUAGES:
+        assert set(figures.TEXTS[lang]) == set(figures.TEXTS[figures.DEFAULT_LANGUAGE])
+    assert figures.text("panel", "es", algo="PPO", reward="dsr") == "PPO, recompensa dsr"
+    with pytest.raises(ValueError, match="Unsupported figure language"):
+        figures.text("pm", "fr")
+
+
+def test_spanish_figure_uses_spanish_texts_and_decimal_comma(result_dir: Path) -> None:
+    results = report.load_results(result_dir)
+    figures.apply_style()
+    figure = figures.equity_grid(
+        report.ensemble_returns(results),
+        results.folds,
+        ["ppo"],
+        ["dsr"],
+        ["pm", "px"],
+        report.REFERENCE_BASELINES,
+        lang="es",
+    )
+    axis = figure.axes[0]
+    figure.canvas.draw()
+    assert axis.get_title() == "PPO, recompensa dsr"
+    assert axis.get_ylabel() == "Valor de 1 invertido"
+    legend = {t.get_text() for t in figure.legends[0].get_texts()}
+    assert "Agente, solo precios" in legend
+    ticks = [t.get_text() for t in axis.get_yticklabels() if t.get_text()]
+    assert all("." not in t for t in ticks)
+    assert any("," in t for t in ticks)

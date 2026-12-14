@@ -3,10 +3,14 @@
 Colours follow fixed categorical slots, so an entity keeps its colour in every figure: the
 agent with prediction-market signals, the agent without them and each baseline always use
 the same hue.
+
+Every text in a figure comes from ``TEXTS`` in the chosen language (``"en"`` or ``"es"``);
+the Spanish figures also write decimals with a comma, as the thesis does.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import matplotlib
@@ -16,6 +20,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.ticker import ScalarFormatter  # noqa: E402
 
 from tfm import config  # noqa: E402
 
@@ -40,17 +45,82 @@ SERIES_COLOURS = {
     "min_variance": CATEGORICAL[3],
     "buy_and_hold": NEUTRAL,
 }
-SERIES_LABELS = {
-    "pm": "Agent, prices + Polymarket",
-    "px": "Agent, prices only",
-    "equal_weight": "Equal weight",
-    "min_variance": "Minimum variance",
-    "buy_and_hold": "Buy and hold",
+LANGUAGES: tuple[str, ...] = ("en", "es")
+DEFAULT_LANGUAGE = "en"
+TEXTS: dict[str, dict[str, str]] = {
+    "en": {
+        "pm": "Agent, prices + Polymarket",
+        "px": "Agent, prices only",
+        "equal_weight": "Equal weight",
+        "min_variance": "Minimum variance",
+        "buy_and_hold": "Buy and hold",
+        "panel": "{algo}, reward {reward}",
+        "value": "Value of 1 invested",
+        "sharpe": "Annualised Sharpe ratio",
+        "weight": "Weight",
+        "episode_reward": "Episode reward",
+        "progress": "Training progress (%)",
+        "CASH": "CASH",
+    },
+    "es": {
+        "pm": "Agente, precios + Polymarket",
+        "px": "Agente, solo precios",
+        "equal_weight": "Pesos iguales (1/N)",
+        "min_variance": "Mínima varianza",
+        "buy_and_hold": "Comprar y mantener",
+        "panel": "{algo}, recompensa {reward}",
+        "value": "Valor de 1 invertido",
+        "sharpe": "Ratio de Sharpe anualizado",
+        "weight": "Peso",
+        "episode_reward": "Recompensa por episodio",
+        "progress": "Progreso del entrenamiento (%)",
+        "CASH": "Efectivo",
+    },
 }
+# English series labels, kept for callers that predate the language option.
+SERIES_LABELS = {key: TEXTS["en"][key] for key in SERIES_COLOURS}
 ASSET_COLOURS = dict(zip(config.PORTFOLIO_ASSETS, CATEGORICAL, strict=True))
 LINE_WIDTH = 1.6
 FIGURE_DPI = 200
 PANEL_SIZE_IN = (4.2, 2.8)
+
+
+class _CommaFormatter(ScalarFormatter):
+    """Formats tick labels like ``ScalarFormatter`` but with a decimal comma."""
+
+    def __call__(self, x: float, pos: int | None = None) -> str:
+        """Returns the tick label of ``x`` with its decimal point turned into a comma."""
+        return super().__call__(x, pos).replace(".", ",")
+
+
+def text(key: str, lang: str = DEFAULT_LANGUAGE, **fields: str) -> str:
+    """Returns a figure text in the chosen language.
+
+    Args:
+        key: Entry of ``TEXTS``.
+        lang: Language code, one of ``LANGUAGES``.
+        **fields: Values for the placeholders of the entry, if any.
+
+    Returns:
+        The text with its placeholders filled in.
+
+    Raises:
+        ValueError: If the language is not supported.
+    """
+    if lang not in TEXTS:
+        raise ValueError(f"Unsupported figure language {lang!r}; expected one of {LANGUAGES}")
+    return TEXTS[lang][key].format(**fields)
+
+
+def _localise_y(axis: plt.Axes, lang: str) -> None:
+    """Writes the y tick labels with a decimal comma when the language is Spanish.
+
+    Args:
+        axis: Axes whose y ticks are formatted.
+        lang: Language code.
+    """
+    if lang == "es":
+        axis.yaxis.set_major_formatter(_CommaFormatter())
 
 
 def apply_style() -> None:
@@ -122,6 +192,7 @@ def equity_grid(
     rewards: list[str],
     variants: list[str],
     baselines: tuple[str, ...],
+    lang: str = DEFAULT_LANGUAGE,
 ) -> plt.Figure:
     """Draws the stitched out-of-sample value of every agent configuration and baseline.
 
@@ -136,6 +207,7 @@ def equity_grid(
         rewards: Reward kinds (columns).
         variants: Agent variants drawn in each panel.
         baselines: Baselines drawn in each panel.
+        lang: Language of the figure texts.
 
     Returns:
         The figure.
@@ -158,19 +230,20 @@ def equity_grid(
                     _value(ensemble[baseline]),
                     color=SERIES_COLOURS[baseline],
                     linewidth=LINE_WIDTH,
-                    label=SERIES_LABELS[baseline],
+                    label=text(baseline, lang),
                 )
             for variant in variants:
                 axis.plot(
                     _value(ensemble[f"{algo.upper()}-{reward}-{variant}"]),
                     color=SERIES_COLOURS[variant],
                     linewidth=LINE_WIDTH,
-                    label=SERIES_LABELS[variant],
+                    label=text(variant, lang),
                 )
             axis.axhline(1.0, color=NEUTRAL, linewidth=0.8, zorder=1)
-            axis.set_title(f"{algo.upper()}, reward {reward}")
+            axis.set_title(text("panel", lang, algo=algo.upper(), reward=reward))
+            _localise_y(axis, lang)
             if col == 0:
-                axis.set_ylabel("Value of 1 invested")
+                axis.set_ylabel(text("value", lang))
     for axis in axes[-1]:
         axis.tick_params(axis="x", labelrotation=30)
     handles, labels = axes[0, 0].get_legend_handles_labels()
@@ -179,13 +252,16 @@ def equity_grid(
     return figure
 
 
-def fold_sharpe(table: pd.DataFrame, groups: dict[str, list[str]]) -> plt.Figure:
+def fold_sharpe(
+    table: pd.DataFrame, groups: dict[str, list[str]], lang: str = DEFAULT_LANGUAGE
+) -> plt.Figure:
     """Draws the mean test Sharpe ratio per fold for groups of strategies.
 
     Args:
         table: Output of :func:`tfm.report.fold_table` (strategies by folds).
         groups: Display series mapped to the strategies they average; keys must be in
             ``SERIES_COLOURS``.
+        lang: Language of the figure texts.
 
     Returns:
         The figure.
@@ -201,22 +277,30 @@ def fold_sharpe(table: pd.DataFrame, groups: dict[str, list[str]]) -> plt.Figure
             linewidth=LINE_WIDTH,
             marker="o",
             markersize=5,
-            label=SERIES_LABELS[key],
+            label=text(key, lang),
         )
     axis.axhline(0.0, color=NEUTRAL, linewidth=0.8)
-    axis.set_xticks(positions, table.columns)
-    axis.set_ylabel("Annualised Sharpe ratio")
+    fold_labels = [str(fold) for fold in table.columns]
+    if lang == "es":
+        # Spanish names quarters "trimestres": 2025Q1 becomes 2025T1, as in the thesis.
+        fold_labels = [re.sub(r"^(\d{4})Q(\d)$", r"\1T\2", label) for label in fold_labels]
+    axis.set_xticks(positions, fold_labels)
+    axis.set_ylabel(text("sharpe", lang))
+    _localise_y(axis, lang)
     axis.legend(loc="upper center", ncol=len(groups), bbox_to_anchor=(0.5, 1.15))
     figure.tight_layout()
     return figure
 
 
-def weights_area(panels: dict[str, pd.DataFrame], folds: pd.Series) -> plt.Figure:
+def weights_area(
+    panels: dict[str, pd.DataFrame], folds: pd.Series, lang: str = DEFAULT_LANGUAGE
+) -> plt.Figure:
     """Draws the executed portfolio weights over time as stacked areas.
 
     Args:
         panels: Panel title mapped to daily weights (one column per portfolio asset).
         folds: Fold label of every date.
+        lang: Language of the axis and legend texts (panel titles come translated).
 
     Returns:
         The figure.
@@ -230,13 +314,14 @@ def weights_area(panels: dict[str, pd.DataFrame], folds: pd.Series) -> plt.Figur
             weights.index,
             weights.T.to_numpy(),
             colors=[ASSET_COLOURS[a] for a in weights.columns],
-            labels=list(weights.columns),
+            labels=[text(a, lang) if a == config.CASH else a for a in weights.columns],
             edgecolor="white",
             linewidth=0.3,
         )
         _fold_boundaries(axis, folds)
         axis.set_ylim(0.0, 1.0)
-        axis.set_ylabel("Weight")
+        axis.set_ylabel(text("weight", lang))
+        _localise_y(axis, lang)
         axis.set_title(title)
         axis.grid(False)
     handles, labels = axes[0, 0].get_legend_handles_labels()
@@ -245,7 +330,9 @@ def weights_area(panels: dict[str, pd.DataFrame], folds: pd.Series) -> plt.Figur
     return figure
 
 
-def learning_grid(curves: pd.DataFrame, algos: list[str], rewards: list[str]) -> plt.Figure:
+def learning_grid(
+    curves: pd.DataFrame, algos: list[str], rewards: list[str], lang: str = DEFAULT_LANGUAGE
+) -> plt.Figure:
     """Draws mean training episode reward against training progress.
 
     Rewards have different scales, so panels share the x axis only.
@@ -254,6 +341,7 @@ def learning_grid(curves: pd.DataFrame, algos: list[str], rewards: list[str]) ->
         curves: Output of :func:`tfm.report.learning_curves`.
         algos: Algorithms (rows).
         rewards: Reward kinds (columns).
+        lang: Language of the figure texts.
 
     Returns:
         The figure.
@@ -277,7 +365,7 @@ def learning_grid(curves: pd.DataFrame, algos: list[str], rewards: list[str]) ->
                     group["mean"],
                     color=colour,
                     linewidth=LINE_WIDTH,
-                    label=SERIES_LABELS[variant],
+                    label=text(variant, lang),
                 )
                 axis.fill_between(
                     group["progress"] * 100,
@@ -287,11 +375,12 @@ def learning_grid(curves: pd.DataFrame, algos: list[str], rewards: list[str]) ->
                     alpha=0.15,
                     linewidth=0,
                 )
-            axis.set_title(f"{algo.upper()}, reward {reward}")
+            axis.set_title(text("panel", lang, algo=algo.upper(), reward=reward))
+            _localise_y(axis, lang)
             if col == 0:
-                axis.set_ylabel("Episode reward")
+                axis.set_ylabel(text("episode_reward", lang))
             if row == len(algos) - 1:
-                axis.set_xlabel("Training progress (%)")
+                axis.set_xlabel(text("progress", lang))
     handles, labels = axes[0, 0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="upper center", ncol=len(labels), bbox_to_anchor=(0.5, 1.03))
     figure.tight_layout()

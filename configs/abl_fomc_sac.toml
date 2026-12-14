@@ -1,0 +1,49 @@
+# Signal ablation with SAC: agents with signals see only the FOMC family.
+name = "abl_fomc_sac"
+
+[folds]
+test_starts = [
+    "2025-01-01", "2025-04-01", "2025-07-01", "2025-10-01",
+    "2026-01-01", "2026-04-01", "2026-07-01", "2026-10-01",
+]
+gap_days = 5
+
+[env]
+episode_length = 252
+# Partial adjustment: each day the portfolio moves 10% of the way to the agent's target.
+# Calibration showed full daily rebalancing costs 12-33% a year in turnover.
+trade_rate = 0.1
+
+[grid]
+algos = ["sac"]
+rewards = ["dsr", "ddr", "logdd"]
+signals = [true]
+seeds = [0, 1, 2, 3, 4]
+
+[signals]
+# Signal families appended to the state when signals are on.
+families = ["fomc"]
+
+[ppo]
+timesteps = 300000
+learning_rate = 3e-4
+n_steps = 1024
+batch_size = 128
+n_epochs = 10
+gamma = 0.99
+gae_lambda = 0.95
+clip_range = 0.2
+ent_coef = 0.0
+net_arch = [64, 64]
+
+[sac]
+timesteps = 100000
+learning_rate = 3e-4
+buffer_size = 200000
+batch_size = 256
+learning_starts = 1000
+tau = 0.005
+gamma = 0.99
+train_freq = 1
+gradient_steps = 1
+net_arch = [64, 64]

@@ -1,0 +1,298 @@
+"""Draws the result figures of an experiment grid.
+
+Colours follow fixed categorical slots, so an entity keeps its colour in every figure: the
+agent with prediction-market signals, the agent without them and each baseline always use
+the same hue.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from tfm import config  # noqa: E402
+
+CATEGORICAL = (
+    "#257de0",
+    "#f47230",
+    "#00b894",
+    "#f2a600",
+    "#ee7fac",
+    "#008a17",
+    "#6a4ce2",
+    "#ec4647",
+)
+TEXT_PRIMARY = "#191919"
+TEXT_SECONDARY = "#666666"
+GRID = "#e5e5e5"
+NEUTRAL = "#9c9c9c"
+SERIES_COLOURS = {
+    "pm": CATEGORICAL[0],
+    "px": CATEGORICAL[1],
+    "equal_weight": CATEGORICAL[2],
+    "min_variance": CATEGORICAL[3],
+    "buy_and_hold": NEUTRAL,
+}
+SERIES_LABELS = {
+    "pm": "Agent, prices + Polymarket",
+    "px": "Agent, prices only",
+    "equal_weight": "Equal weight",
+    "min_variance": "Minimum variance",
+    "buy_and_hold": "Buy and hold",
+}
+ASSET_COLOURS = dict(zip(config.PORTFOLIO_ASSETS, CATEGORICAL, strict=True))
+LINE_WIDTH = 1.6
+FIGURE_DPI = 200
+PANEL_SIZE_IN = (4.2, 2.8)
+
+
+def apply_style() -> None:
+    """Sets recessive axes, light grid lines and text colours for every figure."""
+    plt.rcParams.update(
+        {
+            "axes.edgecolor": NEUTRAL,
+            "axes.labelcolor": TEXT_SECONDARY,
+            "axes.titlesize": 10,
+            "axes.titlecolor": TEXT_PRIMARY,
+            "axes.grid": True,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "grid.color": GRID,
+            "grid.linewidth": 0.6,
+            "xtick.color": TEXT_SECONDARY,
+            "ytick.color": TEXT_SECONDARY,
+            "font.size": 8,
+            "legend.frameon": False,
+            "legend.fontsize": 8,
+            "text.color": TEXT_PRIMARY,
+            "savefig.bbox": "tight",
+        }
+    )
+
+
+def save(figure: plt.Figure, out_dir: Path, name: str) -> None:
+    """Writes a figure as PDF (for the thesis) and PNG (for quick viewing), then closes it.
+
+    Args:
+        figure: Figure to save.
+        out_dir: Destination folder.
+        name: File name without extension.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    figure.savefig(out_dir / f"{name}.pdf")
+    figure.savefig(out_dir / f"{name}.png", dpi=FIGURE_DPI)
+    plt.close(figure)
+
+
+def _value(returns: pd.Series) -> pd.Series:
+    """Converts daily returns into a value path starting at 1.
+
+    Args:
+        returns: Daily net returns.
+
+    Returns:
+        Cumulative value of one unit invested before the first day.
+    """
+    return (1.0 + returns).cumprod()
+
+
+def _fold_boundaries(axis: plt.Axes, folds: pd.Series) -> None:
+    """Marks the first day of every fold after the first with a faint vertical line.
+
+    Args:
+        axis: Axes to draw on.
+        folds: Fold label of every date.
+    """
+    starts = folds[folds != folds.shift()].index[1:]
+    for start in starts:
+        axis.axvline(start, color=GRID, linewidth=0.8, zorder=0)
+
+
+def equity_grid(
+    ensemble: pd.DataFrame,
+    folds: pd.Series,
+    algos: list[str],
+    rewards: list[str],
+    variants: list[str],
+    baselines: tuple[str, ...],
+) -> plt.Figure:
+    """Draws the stitched out-of-sample value of every agent configuration and baseline.
+
+    One panel per algorithm and reward shows the seed ensembles of the agent variants
+    together with the same baselines, so panels are directly comparable.
+
+    Args:
+        ensemble: Seed-ensemble daily returns, columns named by
+            :func:`tfm.report.strategy_label`.
+        folds: Fold label of every date.
+        algos: Algorithms (rows).
+        rewards: Reward kinds (columns).
+        variants: Agent variants drawn in each panel.
+        baselines: Baselines drawn in each panel.
+
+    Returns:
+        The figure.
+    """
+    width, height = PANEL_SIZE_IN
+    figure, axes = plt.subplots(
+        len(algos),
+        len(rewards),
+        figsize=(width * len(rewards), height * len(algos)),
+        sharex=True,
+        sharey=True,
+        squeeze=False,
+    )
+    for row, algo in enumerate(algos):
+        for col, reward in enumerate(rewards):
+            axis = axes[row, col]
+            _fold_boundaries(axis, folds)
+            for baseline in baselines:
+                axis.plot(
+                    _value(ensemble[baseline]),
+                    color=SERIES_COLOURS[baseline],
+                    linewidth=LINE_WIDTH,
+                    label=SERIES_LABELS[baseline],
+                )
+            for variant in variants:
+                axis.plot(
+                    _value(ensemble[f"{algo.upper()}-{reward}-{variant}"]),
+                    color=SERIES_COLOURS[variant],
+                    linewidth=LINE_WIDTH,
+                    label=SERIES_LABELS[variant],
+                )
+            axis.axhline(1.0, color=NEUTRAL, linewidth=0.8, zorder=1)
+            axis.set_title(f"{algo.upper()}, reward {reward}")
+            if col == 0:
+                axis.set_ylabel("Value of 1 invested")
+    for axis in axes[-1]:
+        axis.tick_params(axis="x", labelrotation=30)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="upper center", ncol=len(labels), bbox_to_anchor=(0.5, 1.03))
+    figure.tight_layout()
+    return figure
+
+
+def fold_sharpe(table: pd.DataFrame, groups: dict[str, list[str]]) -> plt.Figure:
+    """Draws the mean test Sharpe ratio per fold for groups of strategies.
+
+    Args:
+        table: Output of :func:`tfm.report.fold_table` (strategies by folds).
+        groups: Display series mapped to the strategies they average; keys must be in
+            ``SERIES_COLOURS``.
+
+    Returns:
+        The figure.
+    """
+    figure, axis = plt.subplots(figsize=(PANEL_SIZE_IN[0] * 1.6, PANEL_SIZE_IN[1]))
+    positions = np.arange(len(table.columns))
+    for key, members in groups.items():
+        values = table.loc[members].mean()
+        axis.plot(
+            positions,
+            values.to_numpy(),
+            color=SERIES_COLOURS[key],
+            linewidth=LINE_WIDTH,
+            marker="o",
+            markersize=5,
+            label=SERIES_LABELS[key],
+        )
+    axis.axhline(0.0, color=NEUTRAL, linewidth=0.8)
+    axis.set_xticks(positions, table.columns)
+    axis.set_ylabel("Annualised Sharpe ratio")
+    axis.legend(loc="upper center", ncol=len(groups), bbox_to_anchor=(0.5, 1.15))
+    figure.tight_layout()
+    return figure
+
+
+def weights_area(panels: dict[str, pd.DataFrame], folds: pd.Series) -> plt.Figure:
+    """Draws the executed portfolio weights over time as stacked areas.
+
+    Args:
+        panels: Panel title mapped to daily weights (one column per portfolio asset).
+        folds: Fold label of every date.
+
+    Returns:
+        The figure.
+    """
+    width, height = PANEL_SIZE_IN
+    figure, axes = plt.subplots(
+        len(panels), 1, figsize=(width * 1.6, height * len(panels)), sharex=True, squeeze=False
+    )
+    for axis, (title, weights) in zip(axes[:, 0], panels.items(), strict=True):
+        axis.stackplot(
+            weights.index,
+            weights.T.to_numpy(),
+            colors=[ASSET_COLOURS[a] for a in weights.columns],
+            labels=list(weights.columns),
+            edgecolor="white",
+            linewidth=0.3,
+        )
+        _fold_boundaries(axis, folds)
+        axis.set_ylim(0.0, 1.0)
+        axis.set_ylabel("Weight")
+        axis.set_title(title)
+        axis.grid(False)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="upper center", ncol=len(labels), bbox_to_anchor=(0.5, 1.03))
+    figure.tight_layout()
+    return figure
+
+
+def learning_grid(curves: pd.DataFrame, algos: list[str], rewards: list[str]) -> plt.Figure:
+    """Draws mean training episode reward against training progress.
+
+    Rewards have different scales, so panels share the x axis only.
+
+    Args:
+        curves: Output of :func:`tfm.report.learning_curves`.
+        algos: Algorithms (rows).
+        rewards: Reward kinds (columns).
+
+    Returns:
+        The figure.
+    """
+    width, height = PANEL_SIZE_IN
+    figure, axes = plt.subplots(
+        len(algos),
+        len(rewards),
+        figsize=(width * len(rewards), height * len(algos)),
+        sharex=True,
+        squeeze=False,
+    )
+    for row, algo in enumerate(algos):
+        for col, reward in enumerate(rewards):
+            axis = axes[row, col]
+            subset = curves[(curves["algo"] == algo) & (curves["reward"] == reward)]
+            for variant, group in subset.groupby("variant"):
+                colour = SERIES_COLOURS[variant]
+                axis.plot(
+                    group["progress"] * 100,
+                    group["mean"],
+                    color=colour,
+                    linewidth=LINE_WIDTH,
+                    label=SERIES_LABELS[variant],
+                )
+                axis.fill_between(
+                    group["progress"] * 100,
+                    group["mean"] - group["std"],
+                    group["mean"] + group["std"],
+                    color=colour,
+                    alpha=0.15,
+                    linewidth=0,
+                )
+            axis.set_title(f"{algo.upper()}, reward {reward}")
+            if col == 0:
+                axis.set_ylabel("Episode reward")
+            if row == len(algos) - 1:
+                axis.set_xlabel("Training progress (%)")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="upper center", ncol=len(labels), bbox_to_anchor=(0.5, 1.03))
+    figure.tight_layout()
+    return figure

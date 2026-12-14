@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import multiprocessing
 import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -81,8 +82,13 @@ def main() -> None:
     )
     tracker.start()
     try:
+        # Workers start with "spawn": forking a process that already loaded torch (and, on
+        # Colab, TensorFlow through SB3) crashes the children with duplicated LLVM options.
         with ProcessPoolExecutor(
-            args.workers, initializer=_init_worker, initargs=(str(args.config),)
+            args.workers,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_init_worker,
+            initargs=(str(args.config),),
         ) as pool:
             futures = {pool.submit(_run, spec): spec for spec in pending}
             for done, future in enumerate(as_completed(futures), start=1):

@@ -155,6 +155,12 @@ def test_learning_curves_average_episode_bins(result_dir: Path) -> None:
     np.testing.assert_allclose(subset["progress"], (np.arange(points) + 0.5) / points)
 
 
+def test_learning_curves_empty_when_runs_are_too_short(result_dir: Path) -> None:
+    curves = report.learning_curves(report.load_results(result_dir), EPISODES + 1)
+    assert curves.empty
+    assert {"algo", "reward", "variant", "progress", "mean", "std"} <= set(curves.columns)
+
+
 def test_compute_table_adds_tracker_totals(result_dir: Path) -> None:
     table = report.compute_table(report.load_results(result_dir), result_dir)
     assert table.loc["ppo", "runs"] == 2 * len(SEEDS) * len(FOLD_DAYS)

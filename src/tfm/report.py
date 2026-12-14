@@ -352,7 +352,8 @@ def learning_curves(results: Results, points: int) -> pd.DataFrame:
 
     Returns:
         Long frame with ``algo``, ``reward``, ``variant``, ``progress`` and the mean and
-        standard deviation, across runs, of the binned episode reward.
+        standard deviation, across runs, of the binned episode reward. The frame is empty
+        (with these columns) when no run has at least ``points`` episodes.
     """
     grid = (np.arange(points) + 0.5) / points
     records = []
@@ -372,8 +373,8 @@ def learning_curves(results: Results, points: int) -> pd.DataFrame:
             }
             for p, y in zip(grid, curve, strict=True)
         )
-    frame = pd.DataFrame(records)
     keys = ["algo", "reward", "variant", "progress"]
+    frame = pd.DataFrame(records, columns=[*keys, "y"])
     return frame.groupby(keys)["y"].agg(["mean", "std"]).reset_index()
 
 

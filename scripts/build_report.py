@@ -19,7 +19,8 @@ LOGGER = logging.getLogger(__name__)
 
 # Number of training-progress points of the resampled learning curves.
 LEARNING_CURVE_POINTS = 50
-# Reward whose allocations are drawn in the weights figure (the primary reward).
+# Reward whose allocations are drawn in the weights figure (the primary reward), when the
+# grid includes it; otherwise the grid's first reward is used.
 WEIGHTS_REWARD = "dsr"
 
 
@@ -88,9 +89,10 @@ def build(name: str) -> None:
     groups = {v: [s for s in agents if s.endswith(f"-{v}")] for v in variants}
     groups |= {b: [b] for b in report.REFERENCE_BASELINES}
     figures.save(figures.fold_sharpe(fold_sharpe, groups), figures_dir, "fold_sharpe")
+    weights_reward = WEIGHTS_REWARD if WEIGHTS_REWARD in rewards else rewards[0]
     panels = {
-        f"{algo.upper()}, reward {WEIGHTS_REWARD}, {figures.SERIES_LABELS[variant]}": (
-            report.mean_weights(result_dir, algo, WEIGHTS_REWARD, variant)
+        f"{algo.upper()}, reward {weights_reward}, {figures.SERIES_LABELS[variant]}": (
+            report.mean_weights(result_dir, algo, weights_reward, variant)
         )
         for algo in algos
         for variant in variants
@@ -98,7 +100,10 @@ def build(name: str) -> None:
     figures.save(figures.weights_area(panels, results.folds), figures_dir, "weights")
     curves = report.learning_curves(results, LEARNING_CURVE_POINTS)
     curves.to_csv(tables_dir / "learning_curves.csv", index=False)
-    figures.save(figures.learning_grid(curves, algos, rewards), figures_dir, "learning")
+    if curves.empty:
+        LOGGER.info("No run has %d episodes; learning figure skipped", LEARNING_CURVE_POINTS)
+    else:
+        figures.save(figures.learning_grid(curves, algos, rewards), figures_dir, "learning")
     LOGGER.info("Wrote %s and %s", tables_dir, figures_dir)
 
 

@@ -85,7 +85,32 @@ def build_folds(data: Dataset, cfg: dict) -> list[Fold]:
     )
 
 
-def fold_arrays(data: Dataset, fold: Fold, use_signals: bool) -> tuple[np.ndarray, np.ndarray]:
+def signal_columns(data: Dataset, prefixes: list[str] | None) -> list[str]:
+    """Selects the prediction-market indicators of the chosen families.
+
+    Args:
+        data: Modelling dataset.
+        prefixes: Signal families to keep (``fomc``, ``btc``, ``eth``, ``sol``), or ``None``
+            for all of them.
+
+    Returns:
+        The selected column names.
+
+    Raises:
+        ValueError: If a prefix matches no column.
+    """
+    columns = list(data.signals.columns)
+    if prefixes is None:
+        return columns
+    unknown = [p for p in prefixes if not any(c.startswith(f"{p}_") for c in columns)]
+    if unknown:
+        raise ValueError(f"Unknown signal families: {unknown}")
+    return [c for c in columns if c.split("_", 1)[0] in prefixes]
+
+
+def fold_arrays(
+    data: Dataset, fold: Fold, use_signals: bool, signal_prefixes: list[str] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """Builds the normalised observation matrix and the return matrix of one fold.
 
     Normalisation statistics come only from the fold's training rows.
@@ -94,13 +119,14 @@ def fold_arrays(data: Dataset, fold: Fold, use_signals: bool) -> tuple[np.ndarra
         data: Modelling dataset.
         fold: Walk-forward fold.
         use_signals: Whether to append the prediction-market indicators.
+        signal_prefixes: Signal families to append, or ``None`` for all of them.
 
     Returns:
         Observations (all rows, normalised with training statistics) and simple returns.
     """
     frame = data.market
     if use_signals:
-        frame = pd.concat([frame, data.signals], axis=1)
+        frame = pd.concat([frame, data.signals[signal_columns(data, signal_prefixes)]], axis=1)
     normaliser = Normaliser.fit(frame.iloc[fold.train])
     observations = normaliser.transform(frame).to_numpy(dtype=np.float32)
     returns = data.returns[list(config.RISKY_ASSETS)].to_numpy(dtype=np.float64)
@@ -198,7 +224,8 @@ def run_one(spec: RunSpec, data: Dataset, cfg: dict, out_dir: Path) -> dict:
     """
     torch.set_num_threads(1)
     fold = next(f for f in build_folds(data, cfg) if f.name == spec.fold)
-    observations, returns = fold_arrays(data, fold, spec.signals)
+    prefixes = cfg.get("signals", {}).get("families")
+    observations, returns = fold_arrays(data, fold, spec.signals, prefixes)
     train_env = Monitor(
         PortfolioEnv(
             observations,

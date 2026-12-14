@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tfm import baselines, metrics, signals
+from tfm import baselines, experiment, metrics, signals
 from tfm.env import ACTION_BOUND, PortfolioEnv, RewardState, compute_reward, softmax
 from tfm.features import Normaliser, asset_features
 from tfm.walkforward import make_folds
@@ -273,6 +273,17 @@ def test_run_baselines_adds_slow_variants_only_below_full_rate() -> None:
     np.testing.assert_allclose(
         full["equal_weight"]["net_returns"], slow["equal_weight"]["net_returns"]
     )
+
+
+def test_signal_columns_select_families() -> None:
+    """Signal families are selected by prefix, and unknown families are rejected."""
+    columns = ["fomc_p_cut", "fomc_avail", "btc_p_up", "btc_avail", "eth_asym"]
+    data = SimpleNamespace(signals=pd.DataFrame(columns=columns))
+    assert experiment.signal_columns(data, None) == columns
+    assert experiment.signal_columns(data, ["fomc"]) == ["fomc_p_cut", "fomc_avail"]
+    assert experiment.signal_columns(data, ["btc", "eth"]) == ["btc_p_up", "btc_avail", "eth_asym"]
+    with pytest.raises(ValueError):
+        experiment.signal_columns(data, ["spx"])
 
 
 def test_min_variance_weights_are_valid(market: tuple[np.ndarray, np.ndarray]) -> None:

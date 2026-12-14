@@ -2,17 +2,40 @@
 name = "tfm-drl-portfolio"
 version = "0.1.0"
 description = "Deep reinforcement learning for hybrid equity-crypto portfolios with prediction-market signals (UOC MSc thesis)."
-requires-python = ">=3.11"
-dependencies = []
+requires-python = ">=3.12"
+dependencies = [
+    "ccxt==4.5.97",
+    "codecarbon==3.3.3",
+    "gymnasium==1.4.0",
+    "matplotlib==3.11.2",
+    "numpy==2.5.5",
+    "pandas==3.1.2",
+    "python-dotenv==1.2.4",
+    "requests==2.34.2",
+    "scipy==1.18.1",
+    "stable-baselines3==2.9.2",
+    "torch==2.15.0",
+]
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "pytest==9.2.0",
     "ruff==0.17.7",
 ]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]

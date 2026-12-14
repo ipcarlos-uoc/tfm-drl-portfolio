@@ -20,3 +20,6 @@ thesis/
 
 # Generated data (downloaded caches and outputs)
 data/
+
+# Packaging metadata from editable installs
+*.egg-info/

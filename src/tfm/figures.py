@@ -38,6 +38,7 @@ TEXT_PRIMARY = "#191919"
 TEXT_SECONDARY = "#666666"
 GRID = "#e5e5e5"
 NEUTRAL = "#9c9c9c"
+CASH_COLOUR = "#d4d4d4"
 SERIES_COLOURS = {
     "pm": CATEGORICAL[0],
     "px": CATEGORICAL[1],
@@ -79,10 +80,14 @@ TEXTS: dict[str, dict[str, str]] = {
 }
 # English series labels, kept for callers that predate the language option.
 SERIES_LABELS = {key: TEXTS["en"][key] for key in SERIES_COLOURS}
-ASSET_COLOURS = dict(zip(config.PORTFOLIO_ASSETS, CATEGORICAL, strict=True))
+# Cash takes a light neutral so that the unallocated share reads as background, not as an asset.
+ASSET_COLOURS = dict(
+    zip(config.RISKY_ASSETS, CATEGORICAL[: len(config.RISKY_ASSETS)], strict=True)
+) | {config.CASH: CASH_COLOUR}
 LINE_WIDTH = 1.6
 FIGURE_DPI = 200
 PANEL_SIZE_IN = (4.2, 2.8)
+WEIGHTS_COLUMNS = 2
 
 
 class _CommaFormatter(ScalarFormatter):
@@ -293,23 +298,38 @@ def fold_sharpe(
 
 
 def weights_area(
-    panels: dict[str, pd.DataFrame], folds: pd.Series, lang: str = DEFAULT_LANGUAGE
+    panels: dict[str, pd.DataFrame],
+    folds: pd.Series,
+    lang: str = DEFAULT_LANGUAGE,
+    ncols: int = WEIGHTS_COLUMNS,
 ) -> plt.Figure:
     """Draws the executed portfolio weights over time as stacked areas.
+
+    Panels fill a grid row by row, so four panels in two columns fit on one page.
 
     Args:
         panels: Panel title mapped to daily weights (one column per portfolio asset).
         folds: Fold label of every date.
         lang: Language of the axis and legend texts (panel titles come translated).
+        ncols: Number of panel columns.
 
     Returns:
         The figure.
     """
     width, height = PANEL_SIZE_IN
+    ncols = min(ncols, len(panels))
+    nrows = -(-len(panels) // ncols)
     figure, axes = plt.subplots(
-        len(panels), 1, figsize=(width * 1.6, height * len(panels)), sharex=True, squeeze=False
+        nrows,
+        ncols,
+        figsize=(width * ncols, height * nrows),
+        sharex=True,
+        sharey=True,
+        squeeze=False,
     )
-    for axis, (title, weights) in zip(axes[:, 0], panels.items(), strict=True):
+    for axis in axes.flat[len(panels) :]:
+        axis.set_visible(False)
+    for axis, (title, weights) in zip(axes.flat, panels.items(), strict=False):
         axis.stackplot(
             weights.index,
             weights.T.to_numpy(),
@@ -321,11 +341,13 @@ def weights_area(
         _fold_boundaries(axis, folds)
         axis.set_ylim(0.0, 1.0)
         axis.set_ylabel(text("weight", lang))
+        axis.label_outer()
         _localise_y(axis, lang)
         axis.set_title(title)
         axis.grid(False)
+        axis.tick_params(axis="x", labelrotation=30)
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    figure.legend(handles, labels, loc="upper center", ncol=len(labels), bbox_to_anchor=(0.5, 1.03))
+    figure.legend(handles, labels, loc="upper center", ncol=len(labels), bbox_to_anchor=(0.5, 1.05))
     figure.tight_layout()
     return figure
 

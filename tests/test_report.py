@@ -211,3 +211,15 @@ def test_spanish_figure_uses_spanish_texts_and_decimal_comma(result_dir: Path) -
     ticks = [t.get_text() for t in axis.get_yticklabels() if t.get_text()]
     assert all("." not in t for t in ticks)
     assert any("," in t for t in ticks)
+
+
+def test_weights_area_fills_a_grid_and_greys_cash(result_dir: Path) -> None:
+    weights = report.mean_weights(result_dir, "ppo", "dsr", "px")
+    results = report.load_results(result_dir)
+    panels = {f"panel {i}": weights for i in range(3)}
+    figure = figures.weights_area(panels, results.folds, ncols=2)
+    axes = figure.get_axes()
+    assert len(axes) == 4
+    assert [axis.get_visible() for axis in axes] == [True, True, True, False]
+    assert figures.ASSET_COLOURS[config.CASH] == figures.CASH_COLOUR
+    assert figures.CASH_COLOUR not in [figures.ASSET_COLOURS[a] for a in config.RISKY_ASSETS]
